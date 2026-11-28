@@ -53,7 +53,6 @@ app.use(
 );
 app.use(cookieParser());
 app.use((req, res, next) => {
-  console.log(req.cookies);
   next();
 });
 //reading data from body into req.body
