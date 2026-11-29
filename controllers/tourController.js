@@ -26,16 +26,30 @@ exports.uploadTourImages = upload.fields([
   },
 ]);
 
-exports.resizeTourImages=catchAsync(async (req, res, next) => {
-  if (!req.file) return next();
+exports.resizeTourImages = catchAsync(async (req, res, next) => {
+  if (!req.files.imageCover || !req.files.images) return next();
 
-  req.file.filename = `tour-${req.tour.id}-${Date.now()}.jpeg`;
+  const imageCoverFileName = `tour-${req.params.id}-${Date.now()}-cover.jpeg`;
 
-  await sharp(req.file.buffer)
-    .resize(500, 500)
+  await sharp(req.files.imageCover[0].buffer)
+    .resize(2000, 1333)
     .toFormat('jpeg')
     .jpeg({ quality: 90 })
-    .toFile(`public/img/users/${req.file.filename}`);
+    .toFile(`public/img/tours/${imageCoverFileName}`);
+  req.body.imageCover = imageCoverFileName;
+  req.body.images = [];
+  await Promise.all(
+    req.files.images.map(async (file, i) => {
+      const fileName = `tour-${req.params.id}-${Date.now()}-${i + 1}.jpeg`;
+
+      await sharp(file.buffer)
+        .resize(2000, 1333)
+        .toFormat('jpeg')
+        .jpeg({ quality: 90 })
+        .toFile(`public/img/tours/${fileName}`);
+      req.body.images.push(fileName);
+    }),
+  );
   next();
 });
 
