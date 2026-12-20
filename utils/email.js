@@ -53,6 +53,13 @@ module.exports = class Email {
     await this.send('welcome', 'Welcome to the Natours family!');
   }
 
+  async sendEmailConfirmation() {
+    await this.send(
+      'confirmEmail',
+      'Please confirm your email address (valid for 24 hours)',
+    );
+  }
+
   async sendPasswordReset() {
     await this.send(
       'passwordReset',

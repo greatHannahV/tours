@@ -3,35 +3,67 @@ const { promisify } = require('util');
 const jwt = require('jsonwebtoken');
 const catchAsync = require('../utils/catchAsync');
 const User = require('../models/userModel');
+const RefreshToken = require('../models/refreshTokenModel');
 const AppError = require('../utils/appError');
 const Email = require('../utils/email');
+const totp = require('../utils/totp');
 
-const signToken = (id) =>
+// The access token (JWT) is short-lived. The long-lived refresh token is what
+// keeps a user logged in: it is exchanged for a new access token when needed.
+const ACCESS_TOKEN_MS =
+  (Number(process.env.JWT_ACCESS_EXPIRES_IN_MINUTES) || 15) * 60 * 1000;
+const TWO_FACTOR_TOKEN_SECONDS = 5 * 60;
+
+const signAccessToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN,
+    expiresIn: ACCESS_TOKEN_MS / 1000,
   });
 
-const createSendToken = (user, statusCode, res) => {
-  const token = signToken(user._id);
-  const cookieOptions = {
-    expires: new Date(
-      Date.now() + process.env.JWT_COOKIE_EXPIRES_IN * 24 * 60 * 60 * 1000,
-    ),
-    httpOnly: true,
-  };
+// "secure" cookies are only sent over https. Behind the host's proxy the
+// original protocol is in the x-forwarded-proto header.
+const cookieOptions = (req, lifetimeMs) => ({
+  expires: new Date(Date.now() + lifetimeMs),
+  httpOnly: true,
+  sameSite: 'lax',
+  secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+});
 
-  if (process.env.NODE_ENV === 'production') cookieOptions.secure = true;
+// Issues a new access + refresh token pair and stores both in cookies
+const startSession = async (user, req, res) => {
+  const token = signAccessToken(user._id);
+  const refreshToken = await RefreshToken.issue(user._id);
 
-  res.cookie('jwt', token, cookieOptions);
+  res.cookie('jwt', token, cookieOptions(req, ACCESS_TOKEN_MS));
+  res.cookie(
+    'refreshToken',
+    refreshToken,
+    cookieOptions(req, RefreshToken.LIFETIME_MS),
+  );
+  return { token, refreshToken };
+};
+
+const createSendToken = async (user, statusCode, req, res) => {
+  const tokens = await startSession(user, req, res);
   user.password = undefined;
+  user.twoFactorSecret = undefined;
 
   res.status(statusCode).json({
     status: 'success',
-    token,
+    ...tokens,
     data: {
       user: user,
     },
   });
+};
+
+const hashToken = (token) =>
+  crypto.createHash('sha256').update(token).digest('hex');
+
+const sendConfirmationEmail = async (user, req) => {
+  const confirmToken = user.createEmailConfirmToken();
+  await user.save({ validateBeforeSave: false });
+  const url = `${req.protocol}://${req.get('host')}/confirm-email/${confirmToken}`;
+  await new Email(user, url).sendEmailConfirmation();
 };
 
 exports.signup = catchAsync(async (req, res, next) => {
@@ -41,11 +73,76 @@ exports.signup = catchAsync(async (req, res, next) => {
     password: req.body.password,
     passwordConfirm: req.body.passwordConfirm,
     passwordChangedAt: req.body.passwordChangedAt,
+    emailConfirmed: false,
   });
+
+  try {
+    await sendConfirmationEmail(newUser, req);
+  } catch (err) {
+    return next(
+      new AppError(
+        'Your account was created, but the confirmation email could not be sent. Request a new one at /api/v1/users/resendConfirmation',
+        500,
+      ),
+    );
+  }
+
+  // no tokens yet: the user has to confirm the email address first
+  res.status(201).json({
+    status: 'success',
+    message: 'Account created. Please confirm your email address to log in.',
+  });
+});
+
+exports.resendConfirmation = catchAsync(async (req, res, next) => {
+  const user = await User.findOne({ email: req.body.email });
+  if (user && user.emailConfirmed === false) {
+    await sendConfirmationEmail(user, req);
+  }
+  // same answer either way, so this cannot be used to find out who has an account
+  res.status(200).json({
+    status: 'success',
+    message:
+      'If this account is waiting for confirmation, a new email has been sent.',
+  });
+});
+
+const confirmEmailToken = async (token, req) => {
+  const user = await User.findOne({
+    emailConfirmToken: hashToken(token),
+    emailConfirmExpires: { $gt: Date.now() },
+  });
+  if (!user) return null;
+
+  user.emailConfirmed = true;
+  user.emailConfirmToken = undefined;
+  user.emailConfirmExpires = undefined;
+  await user.save({ validateBeforeSave: false });
+
+  // a failed welcome email must not undo the confirmation
   const url = `${req.protocol}://${req.get('host')}/me`;
-  console.log(url);
-  await new Email(newUser, url).sendWelcome();
-  createSendToken(newUser, 201, res);
+  new Email(user, url).sendWelcome().catch(() => {});
+  return user;
+};
+
+exports.confirmEmail = catchAsync(async (req, res, next) => {
+  const user = await confirmEmailToken(req.params.token, req);
+  if (!user) {
+    return next(new AppError('The token is invalid or expired', 400));
+  }
+  await createSendToken(user, 200, req, res);
+});
+
+// the link in the email opens this one in the browser
+exports.confirmEmailView = catchAsync(async (req, res, next) => {
+  const user = await confirmEmailToken(req.params.token, req);
+  if (!user) {
+    return next(
+      new AppError('This confirmation link is invalid or has expired', 400),
+    );
+  }
+  await startSession(user, req, res);
+  res.redirect('/me');
 });
 
 exports.login = catchAsync(async (req, res, next) => {
@@ -57,49 +154,141 @@ exports.login = catchAsync(async (req, res, next) => {
   if (!user || !(await user.correctPassword(password, user.password))) {
     return next(new AppError('Incorrect email or password', 401));
   }
+  if (user.emailConfirmed === false) {
+    return next(
+      new AppError(
+        'Please confirm your email address first. Check your inbox for the link.',
+        403,
+      ),
+    );
+  }
 
-  createSendToken(user, 200, res);
+  // Password is correct, but with 2FA that is only step one. The client gets a
+  // short-lived token that proves step one and is useless for anything else.
+  if (user.twoFactorEnabled) {
+    const twoFactorToken = jwt.sign(
+      { id: user._id, purpose: '2fa' },
+      process.env.JWT_SECRET,
+      { expiresIn: TWO_FACTOR_TOKEN_SECONDS },
+    );
+    return res.status(200).json({
+      status: '2fa_required',
+      twoFactorToken,
+    });
+  }
+
+  await createSendToken(user, 200, req, res);
+});
+
+exports.loginTwoFactor = catchAsync(async (req, res, next) => {
+  const { twoFactorToken, code } = req.body;
+  if (!twoFactorToken || !code) {
+    return next(
+      new AppError('Please provide the twoFactorToken and the code', 400),
+    );
+  }
+  const decoded = await promisify(jwt.verify)(
+    twoFactorToken,
+    process.env.JWT_SECRET,
+  );
+  const user =
+    decoded.purpose === '2fa' &&
+    (await User.findById(decoded.id).select('+twoFactorSecret'));
+
+  if (
+    !user ||
+    !user.twoFactorEnabled ||
+    !totp.verify(user.twoFactorSecret, code)
+  ) {
+    return next(new AppError('Invalid authentication code', 401));
+  }
+  await createSendToken(user, 200, req, res);
+});
+
+exports.refresh = catchAsync(async (req, res, next) => {
+  const refreshToken =
+    (req.body && req.body.refreshToken) || req.cookies.refreshToken;
+  const userId = refreshToken && (await RefreshToken.rotate(refreshToken));
+  const user = userId && (await User.findById(userId));
+  if (!user) {
+    return next(
+      new AppError('Invalid or expired refresh token. Please log in!', 401),
+    );
+  }
+  await createSendToken(user, 200, req, res);
 });
 
 exports.logout = catchAsync(async (req, res, next) => {
-  res.cookie('jwt', 'loggedout', {
-    expires: new Date(Date.now() + 10 * 1000),
-    httpOnly: true,
-  });
+  const refreshToken =
+    req.cookies.refreshToken || (req.body && req.body.refreshToken);
+  if (refreshToken) await RefreshToken.revoke(refreshToken);
+
+  res.clearCookie('jwt');
+  res.clearCookie('refreshToken');
   res.status(200).json({ status: 'success' });
 });
 
-exports.protect = catchAsync(async (req, res, next) => {
-  let token;
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    token = req.headers.authorization.split(' ')[1];
-  } else if (req.cookies.jwt) {
-    token = req.cookies.jwt;
-  }
-
-  if (!token) {
-    return next(new AppError('You are not logged in! Please log in!', 401));
-  }
-
+const verifyAccessToken = async (token) => {
   const decoded = await promisify(jwt.verify)(token, process.env.JWT_SECRET);
+
+  // a token from the first login step of 2FA is not an access token
+  if (decoded.purpose) {
+    throw new AppError('Invalid token, please log in again', 401);
+  }
 
   const currentUser = await User.findById(decoded.id);
 
   if (!currentUser) {
-    return next(
-      new AppError(
-        'The user belonging to this token does no longer exist',
-        401,
-      ),
+    throw new AppError(
+      'The user belonging to this token does no longer exist',
+      401,
     );
   }
   if (currentUser.changedPasswordAfter(decoded.iat)) {
-    return next(
-      new AppError('User recently changed password! Please log in again.', 401),
+    throw new AppError(
+      'User recently changed password! Please log in again.',
+      401,
     );
+  }
+  return currentUser;
+};
+
+// Finds the logged in user for a request, or returns null.
+const authenticate = async (req, res) => {
+  // API clients send the access token in the header and call /refresh themselves
+  if (
+    req.headers.authorization &&
+    req.headers.authorization.startsWith('Bearer')
+  ) {
+    return verifyAccessToken(req.headers.authorization.split(' ')[1]);
+  }
+
+  if (req.cookies.jwt) {
+    try {
+      return await verifyAccessToken(req.cookies.jwt);
+    } catch (err) {
+      // fall through and try the refresh token
+    }
+  }
+
+  // Browser: the access cookie is gone or expired, so quietly swap the
+  // refresh token for a new pair. The user stays logged in.
+  if (req.cookies.refreshToken) {
+    const userId = await RefreshToken.rotate(req.cookies.refreshToken);
+    const user = userId && (await User.findById(userId));
+    if (user) {
+      await startSession(user, req, res);
+      return user;
+    }
+  }
+  return null;
+};
+
+exports.protect = catchAsync(async (req, res, next) => {
+  const currentUser = await authenticate(req, res);
+
+  if (!currentUser) {
+    return next(new AppError('You are not logged in! Please log in!', 401));
   }
   req.user = currentUser;
   res.locals.user = currentUser;
@@ -107,27 +296,14 @@ exports.protect = catchAsync(async (req, res, next) => {
 });
 //only for rendered pages, no errors
 exports.isLoggedIn = async (req, res, next) => {
-  if (req.cookies.jwt) {
-    try {
-      const decoded = await promisify(jwt.verify)(
-        req.cookies.jwt,
-        process.env.JWT_SECRET,
-      );
-
-      const currentUser = await User.findById(decoded.id);
-
-      if (!currentUser) {
-        return next();
-      }
-      if (currentUser.changedPasswordAfter(decoded.iat)) {
-        return next();
-      }
+  try {
+    const currentUser = await authenticate(req, res);
+    if (currentUser) {
+      req.user = currentUser;
       res.locals.user = currentUser;
-
-      return next();
-    } catch (err) {
-      return next();
     }
+  } catch (err) {
+    // not logged in
   }
   next();
 };
@@ -170,13 +346,8 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
 });
 
 exports.resetPassword = catchAsync(async (req, res, next) => {
-  const hashedToken = crypto
-    .createHash('sha256')
-    .update(req.params.token)
-    .digest('hex');
-
   const user = await User.findOne({
-    passwordResetToken: hashedToken,
+    passwordResetToken: hashToken(req.params.token),
     passwordResetExpires: { $gt: Date.now() },
   });
 
@@ -189,8 +360,17 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
   user.passwordResetExpires = undefined;
 
   await user.save();
+  // a changed password logs out every device
+  await RefreshToken.revokeAllForUser(user._id);
 
-  createSendToken(user, 200, res);
+  // a reset link must not be a way around two-factor authentication
+  if (user.twoFactorEnabled) {
+    return res.status(200).json({
+      status: 'success',
+      message: 'Password updated. Please log in.',
+    });
+  }
+  await createSendToken(user, 200, req, res);
 });
 
 exports.updatePassword = catchAsync(async (req, res, next) => {
@@ -203,6 +383,65 @@ exports.updatePassword = catchAsync(async (req, res, next) => {
   user.passwordConfirm = req.body.passwordConfirm;
 
   await user.save();
+  await RefreshToken.revokeAllForUser(user._id);
 
-  createSendToken(user, 200, res);
+  await createSendToken(user, 200, req, res);
+});
+
+// Two-factor step 1: create a secret and show it to the user, who adds it to
+// an authenticator app. 2FA is not active until a code is confirmed.
+exports.setupTwoFactor = catchAsync(async (req, res, next) => {
+  if (req.user.twoFactorEnabled) {
+    return next(
+      new AppError('Two-factor authentication is already enabled', 400),
+    );
+  }
+  const secret = totp.generateSecret();
+  await User.findByIdAndUpdate(req.user.id, { twoFactorSecret: secret });
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      secret,
+      otpauthUrl: totp.otpauthUrl(secret, req.user.email),
+    },
+  });
+});
+
+// Two-factor step 2: a correct code proves the app was set up
+exports.enableTwoFactor = catchAsync(async (req, res, next) => {
+  const user = await User.findById(req.user.id).select('+twoFactorSecret');
+  if (!user.twoFactorSecret) {
+    return next(
+      new AppError('Please call /api/v1/users/2fa/setup first', 400),
+    );
+  }
+  if (!totp.verify(user.twoFactorSecret, req.body.code)) {
+    return next(new AppError('Invalid authentication code', 401));
+  }
+  user.twoFactorEnabled = true;
+  await user.save({ validateBeforeSave: false });
+
+  res.status(200).json({
+    status: 'success',
+    message: 'Two-factor authentication is enabled',
+  });
+});
+
+exports.disableTwoFactor = catchAsync(async (req, res, next) => {
+  const user = await User.findById(req.user.id).select('+twoFactorSecret');
+  if (!user.twoFactorEnabled) {
+    return next(new AppError('Two-factor authentication is not enabled', 400));
+  }
+  if (!totp.verify(user.twoFactorSecret, req.body.code)) {
+    return next(new AppError('Invalid authentication code', 401));
+  }
+  user.twoFactorEnabled = false;
+  user.twoFactorSecret = undefined;
+  await user.save({ validateBeforeSave: false });
+
+  res.status(200).json({
+    status: 'success',
+    message: 'Two-factor authentication is disabled',
+  });
 });

@@ -11,8 +11,9 @@ router
   .route('/')
   .get(reviewsController.getAllReviews)
   .post(
-    authController.restrictTo('user'),
+    authController.restrictTo('user', 'admin'),
     reviewsController.setTourUserIds,
+    reviewsController.checkBooked,
     reviewsController.createReview,
   );
 
@@ -21,10 +22,12 @@ router
   .get(reviewsController.getReview)
   .patch(
     authController.restrictTo('user', 'admin'),
+    reviewsController.checkOwner,
     reviewsController.updateReview,
   )
   .delete(
     authController.restrictTo('user', 'admin'),
+    reviewsController.checkOwner,
     reviewsController.deleteReview,
   );
 

@@ -27,7 +27,7 @@ exports.uploadTourImages = upload.fields([
 ]);
 
 exports.resizeTourImages = catchAsync(async (req, res, next) => {
-  if (!req.files.imageCover || !req.files.images) return next();
+  if (!req.files || !req.files.imageCover || !req.files.images) return next();
 
   const imageCoverFileName = `tour-${req.params.id}-${Date.now()}-cover.jpeg`;
 
@@ -105,7 +105,7 @@ exports.getMonthlyPlan = catchAsync(async (req, res, next) => {
     },
     {
       $match: {
-        startDates: {
+        'startDates.date': {
           $gte: new Date(`${year}-01-01`),
           $lte: new Date(`${year}-12-31`),
         },
@@ -113,7 +113,7 @@ exports.getMonthlyPlan = catchAsync(async (req, res, next) => {
     },
     {
       $group: {
-        _id: { $month: '$startDates' },
+        _id: { $month: '$startDates.date' },
         numTourStarts: { $sum: 1 },
         tours: { $push: '$name' },
       },

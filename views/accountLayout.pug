@@ -1,0 +1,30 @@
+extends base
+
+mixin navItem(link, text, icon, active)
+  li(class=`${active ?'side-nav--active': ''}`)
+    a(href=link)
+      svg
+        use(xlink:href=`/img/icons.svg#icon-${icon}`)
+      span= text
+
+block content
+  main.main
+    .user-view
+      nav.user-view__menu
+        ul.side-nav
+          +navItem('/me', 'Settings', 'settings', activeNav === 'settings')
+          +navItem('/my-tours', 'My bookings', 'briefcase', false)
+          +navItem('/my-reviews', 'My reviews', 'star', activeNav === 'reviews')
+          +navItem('/my-favourites', 'My favourites', 'heart', false)
+          +navItem('#', 'Billing', 'credit-card', false)
+        - if (user.role==='admin')
+          .admin-nav
+            h5.admin-nav__heading Admin
+            ul.side-nav
+              +navItem('/manage/tours', 'Manage tours', 'map', activeNav === 'manage-tours')
+              +navItem('/manage/users', 'Manage users', 'users', activeNav === 'manage-users')
+              +navItem('/manage/reviews', 'Manage reviews', 'star', activeNav === 'manage-reviews')
+              +navItem('/manage/bookings', 'Manage bookings', 'briefcase', activeNav === 'manage-bookings')
+
+      .user-view__content
+        block accountContent

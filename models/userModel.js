@@ -48,6 +48,17 @@ const userSchema = new mongoose.Schema({
     default: true,
     select: false,
   },
+  // Deliberately no default: signup sets it to false, and accounts created
+  // before email confirmation existed have no value and can still log in.
+  emailConfirmed: Boolean,
+  emailConfirmToken: { type: String, select: false },
+  emailConfirmExpires: { type: Date, select: false },
+  twoFactorEnabled: {
+    type: Boolean,
+    default: false,
+  },
+  twoFactorSecret: { type: String, select: false },
+  favouriteTours: [{ type: mongoose.Schema.ObjectId, ref: 'Tour' }],
 });
 /* eslint-disable prefer-arrow-callback */
 
@@ -94,6 +105,17 @@ userSchema.methods.createPasswordResetToken = function () {
   this.passwordResetExpires = Date.now() + 10 * 60 * 1000;
 
   return resetToken;
+};
+
+userSchema.methods.createEmailConfirmToken = function () {
+  const confirmToken = crypto.randomBytes(32).toString('hex');
+  this.emailConfirmToken = crypto
+    .createHash('sha256')
+    .update(confirmToken)
+    .digest('hex');
+  this.emailConfirmExpires = Date.now() + 24 * 60 * 60 * 1000;
+
+  return confirmToken;
 };
 
 userSchema.pre(/^find/, function (next) {

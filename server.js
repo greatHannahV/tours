@@ -26,9 +26,18 @@ mongoose.connect(DB).then(() => {
   console.log('Successful conection');
 });
 
-const port = process.env.PORT;
+const port = process.env.PORT || 3000;
 const server = app.listen(port, () => {
   console.log(`Server is running on port ${port} `);
+});
+
+// hosting providers stop the app with SIGTERM (on every deploy/restart):
+// finish the requests that are in progress first
+process.on('SIGTERM', () => {
+  console.log('SIGTERM received, shutting down');
+  server.close(() => {
+    console.log('Process terminated');
+  });
 });
 
 process.on('unhandledRejection', (err) => {

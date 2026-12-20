@@ -2,8 +2,12 @@ extends base
 
 block content
   main.main
+    if tours.length === 0 && emptyMessage
+      .error
+        .error__msg= emptyMessage
     .card-container
       each tour in tours
+        - const nextDate = tour.startDates.find((el) => !el.soldOut) || tour.startDates[0]
         .card
           .card__header
             .card__picture
@@ -22,7 +26,7 @@ block content
             .card__data
               svg.card__icon
                 use(xlink:href='/img/icons.svg#icon-calendar')
-              span= new Date(tour.startDates[0]).toLocaleString('en-us', {month: 'long', year:'numeric'})
+              span= nextDate ? nextDate.date.toLocaleString('en-us', {month: 'long', year:'numeric'}) : 'No dates yet'
             .card__data
               svg.card__icon
                 use(xlink:href='/img/icons.svg#icon-flag')

@@ -11,5 +11,9 @@ block content
         .form__group.ma-bt-md
           label.form__label(for='password') Password
           input#password.form__input(type='password', placeholder='••••••••', required, minlength='8')
+        //- shown by the script when the account uses two-factor authentication
+        #two-factor-group.form__group.ma-bt-md(hidden)
+          label.form__label(for='two-factor-code') Code from your authenticator app
+          input#two-factor-code.form__input(type='text', inputmode='numeric', autocomplete='one-time-code', placeholder='123456', maxlength='6')
         .form__group
           button.btn.btn--green Login

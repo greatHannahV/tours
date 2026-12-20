@@ -1,11 +1,18 @@
 const express = require('express');
 const tourController = require('../controllers/tourController');
 const authController = require('../controllers/authController');
+const userController = require('../controllers/userController');
 const reviewRouter = require('./reviewsRoutes');
+const bookingRouter = require('./bookingRoutes');
 
 const router = express.Router();
 
 router.use('/:tourId/reviews', reviewRouter);
+router.use('/:tourId/bookings', bookingRouter);
+router
+  .route('/:tourId/favourite')
+  .post(authController.protect, userController.addFavourite)
+  .delete(authController.protect, userController.removeFavourite);
 // router.param('id', tourController.checkId);
 router
   .route('/top-5-cheap')

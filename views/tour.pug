@@ -31,12 +31,13 @@ block content
             use(xlink:href='/img/icons.svg#icon-map-pin')
           span.heading-box__text=tour.startLocation.description
 
+  - const nextDate = tour.startDates.find((el) => !el.soldOut) || tour.startDates[0]
   section.section-description
     .overview-box
       div
         .overview-box__group
           h2.heading-secondary.ma-bt-lg Quick facts
-          +overviewBox('Next date',(tour.startDates[0]).toLocaleString('en-us', {month: 'long', year:'numeric'}),'calendar')
+          +overviewBox('Next date', nextDate ? nextDate.date.toLocaleString('en-us', {month: 'long', year:'numeric'}) : 'No dates yet','calendar')
           +overviewBox('Difficulty',tour.difficulty ,'trending-up')
           +overviewBox('Participants',`${tour.maxGroupSize} people` ,'user')
           +overviewBox('Rating',`${tour.ratingsAverage} / 5`,'star')
@@ -54,7 +55,9 @@ block content
 
     .description-box
       h2.heading-secondary.ma-bt-lg= `About ${tour.name} tour`
-      - const paragraphs=tour.description.split('\n')
+      if user
+        button.btn.btn--small.ma-bt-md#favourite-btn(class=isFavourite ? 'btn--outline' : 'btn--green', data-tour-id=tour.id, data-favourite=`${isFavourite}`)= isFavourite ? 'Remove from favourites' : 'Add to favourites'
+      - const paragraphs=(tour.description || '').split('\n')
       each p in paragraphs
         p.description__text=p
 
@@ -71,20 +74,50 @@ block content
     )
 
   section.section-reviews
+    button.reviews__arrow.reviews__arrow--prev(type='button', aria-label='Previous reviews')
+      svg
+        use(xlink:href='/img/icons.svg#icon-chevron-left')
     .reviews
       each review in tour.reviews
         +reviewCard(review)
+    button.reviews__arrow.reviews__arrow--next(type='button', aria-label='Next reviews')
+      svg
+        use(xlink:href='/img/icons.svg#icon-chevron-right')
 
-  section.section-cta
-    .cta
-      .cta__img.cta__img--logo
-        img(src='/img/logo-white.png', alt='Natours logo')
-      img.cta__img.cta__img--1(src=`/img/tours/${tour.images[1]}`, alt='')
-      img.cta__img.cta__img--2(src=`/img/tours/${tour.images[2]}`, alt='')
-      .cta__content
-        h2.heading-secondary What are you waiting for?
-        p.cta__text= `${tour.duration} Infinite memories. Make it yours today!`
-        if user
-          button.btn.btn--green.span-all-rows#book-tour(data-tour-id=`${tour.id}`) Book tour now!
-        else
-          a.btn.btn--green.span-all-rows(href="/login") Log in to book a tour!
+  //- someone who already booked this tour sees no booking section
+  if !hasBooked
+    section.section-cta
+      .cta
+        .cta__img.cta__img--logo
+          img(src='/img/logo-white.png', alt='Natours logo')
+        img.cta__img.cta__img--1(src=`/img/tours/${tour.images[1]}`, alt='')
+        img.cta__img.cta__img--2(src=`/img/tours/${tour.images[2]}`, alt='')
+        .cta__content
+          h2.heading-secondary What are you waiting for?
+          p.cta__text= `${tour.duration} Infinite memories. Make it yours today!`
+          if !user
+            a.btn.btn--green.span-all-rows(href="/login") Log in to book a tour!
+          else if tour.startDates.some((el) => !el.soldOut)
+            .cta__booking.span-all-rows
+              select#book-date.form__input(aria-label='Tour date')
+                each el in tour.startDates
+                  - const spotsLeft = tour.maxGroupSize - el.participants
+                  option(value=el.id, disabled=el.soldOut)= `${el.date.toLocaleDateString('en-us', {dateStyle: 'medium'})} - ${el.soldOut ? 'sold out' : `${spotsLeft} ${spotsLeft === 1 ? 'spot' : 'spots'} left`}`
+              button.btn.btn--green#book-tour(data-tour-id=`${tour.id}`) Book tour now!
+          else
+            p.cta__text.span-all-rows Sold out
+  else if canReview
+    section.section-cta
+      .login-form
+        h2.heading-secondary.ma-bt-lg Leave a review
+        form.form.form--review(data-tour-id=tour.id)
+          .form__group
+            label.form__label(for='review-rating') Rating
+            select#review-rating.form__input(required)
+              each star in [5, 4, 3, 2, 1]
+                option(value=star)= `${star} / 5`
+          .form__group.ma-bt-md
+            label.form__label(for='review-text') Your review
+            textarea#review-text.form__input(rows='4', required)
+          .form__group
+            button.btn.btn--green Submit review

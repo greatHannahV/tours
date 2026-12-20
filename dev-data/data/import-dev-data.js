@@ -18,7 +18,15 @@ mongoose.connect(DB).then(() => {
 });
 
 //Read json file
-const tours = JSON.parse(fs.readFileSync(`${__dirname}/tours.json`, 'utf-8'));
+// tours.json lists plain dates; the model stores { date, participants, soldOut }
+const tours = JSON.parse(
+  fs.readFileSync(`${__dirname}/tours.json`, 'utf-8'),
+).map((tour) => ({
+  ...tour,
+  startDates: tour.startDates.map((el) =>
+    typeof el === 'string' ? { date: el } : el,
+  ),
+}));
 const users = JSON.parse(fs.readFileSync(`${__dirname}/users.json`, 'utf-8'));
 const reviews = JSON.parse(
   fs.readFileSync(`${__dirname}/reviews.json`, 'utf-8'),

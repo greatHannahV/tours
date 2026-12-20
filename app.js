@@ -4,8 +4,12 @@ const helmet = require('helmet');
 const sanitizeHtml = require('sanitize-html');
 const hpp = require('hpp');
 const path = require('path');
+const compression = require('compression');
 
 const app = express();
+// the app runs behind the hosting provider's proxy: trust it, so that
+// req.protocol is "https" and req.ip is the visitor's address
+app.set('trust proxy', 1);
 // app.set('query parser', 'extended');
 const cookieParser = require('cookie-parser');
 
@@ -21,6 +25,8 @@ const bookingRouter = require('./routes/bookingRoutes');
 //express.json() is middleware it can modidy incomig data\
 app.set('view engine', 'pug');
 app.set('views', path.join(__dirname, 'views'));
+// before express.static, so css and js files are compressed too
+app.use(compression());
 app.use(express.static(path.join(__dirname, 'public')));
 //middlewares
 //security http headers
@@ -59,6 +65,11 @@ app.use((req, res, next) => {
 //reading data from body into req.body
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+// Express 5 leaves req.body undefined when a request has no body
+app.use((req, res, next) => {
+  req.body = req.body || {};
+  next();
+});
 
 //data sanitisation against noSQL query injection
 // app.use(mongoSanitize());

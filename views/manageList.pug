@@ -1,0 +1,24 @@
+extends accountLayout
+
+block accountContent
+  .manage
+    .manage__header
+      h2.heading-secondary= title
+      a.btn.btn--small.btn--green(href=`/manage/${resourceName}/new`) Add new
+    if rows.length === 0
+      p.cta__text Nothing here yet.
+    else
+      table.manage__table
+        thead
+          tr
+            each column in resource.columns
+              th= column.label
+            th
+        tbody
+          each row in rows
+            tr
+              each cell in row.cells
+                td= cell
+              td.manage__actions
+                a.btn-text(href=`/manage/${resourceName}/${row.id}`) Edit
+                button.btn-text.btn-manage-delete(type='button', data-url=`${resource.api}/${row.id}`) Delete

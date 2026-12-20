@@ -1,0 +1,26 @@
+extends accountLayout
+
+block accountContent
+  .user-view__form-container
+    h2.heading-secondary.ma-bt-md My reviews
+    if reviews.length === 0
+      p.cta__text You have not reviewed any tours yet. You can review a tour on its page after booking it.
+    each review in reviews
+      form.form.form--review-edit.ma-bt-lg(data-review-id=review.id)
+        .form__group
+          if review.tour
+            a.form__label(href=`/tour/${review.tour.slug}`)= review.tour.name
+          else
+            span.form__label Deleted tour
+        .form__group
+          label.form__label(for=`rating-${review.id}`) Rating
+          select.form__input(id=`rating-${review.id}`, name='rating', required)
+            each star in [5, 4, 3, 2, 1]
+              option(value=star, selected=review.rating === star)= `${star} / 5`
+        .form__group
+          label.form__label(for=`review-${review.id}`) Review
+          textarea.form__input(id=`review-${review.id}`, name='review', rows='4', required)= review.review
+        .form__group.right
+          button.btn.btn--small.btn--outline.btn-review-delete(type='button') Delete
+          button.btn.btn--small.btn--green Save review
+      .line &nbsp;

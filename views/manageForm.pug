@@ -1,0 +1,29 @@
+extends accountLayout
+
+block accountContent
+  .user-view__form-container
+    h2.heading-secondary.ma-bt-md= title
+    form.form.form--manage(data-method=method, data-url=url, data-redirect=`/manage/${resourceName}`)
+      each field in fields
+        if field.type === 'hidden'
+          input(type='hidden', name=field.name, value=field.value, data-type='text')
+        else if field.type === 'checkbox'
+          .form__group
+            label.form__label
+              input(type='checkbox', name=field.name, checked=field.value, data-type='checkbox')
+              = ` ${field.label}`
+        else
+          .form__group
+            label.form__label(for=`field-${field.name}`)= field.label
+            if field.type === 'select'
+              select.form__input(id=`field-${field.name}`, name=field.name, required=field.required, data-type=field.valueType)
+                option(value='') Choose...
+                each option in field.options
+                  option(value=option.value, selected=option.value === field.value, disabled=option.disabled)= option.label
+            else if ['textarea', 'dates', 'json'].includes(field.type)
+              textarea.form__input(id=`field-${field.name}`, name=field.name, rows=field.type === 'json' ? 10 : 5, required=field.required, data-type=field.valueType, data-existing=field.existing)= field.value
+            else
+              input.form__input(id=`field-${field.name}`, name=field.name, type=['number', 'email', 'password'].includes(field.type) ? field.type : 'text', step=field.type === 'number' ? 'any' : false, value=field.value, required=field.required, minlength=field.type === 'password' ? 8 : false, data-type=field.valueType)
+      .form__group.right
+        a.btn.btn--small.btn--outline(href=`/manage/${resourceName}`) Cancel
+        button.btn.btn--small.btn--green Save
